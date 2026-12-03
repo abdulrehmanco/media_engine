@@ -2,7 +2,7 @@
 
 Colab gives ~12 GB RAM + a stronger CPU (and an optional free GPU), so the render
 won't hang your PC. You run the SAME pipeline there and it uploads to YouTube.
-
+checking
 ---
 
 ## ONE-TIME PREP (on your PC)
