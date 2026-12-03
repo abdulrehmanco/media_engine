@@ -1,0 +1,88 @@
+{
+  "profiles": {
+    "story_long": {
+      "channel_name": "Untold Chronicles",
+      "niche": "Real, complete, well-documented true stories told cinematically",
+      "content_style": "Cinematic documentary narrator, suspenseful, emotionally gripping, immersive realism",
+      "system_prompt_extension": "You are a master documentary storyteller. Tell ONE real, specific, factual story from the chosen domain with a complete arc and an un-skippable hook. Stay accurate; never fabricate names or dates. Keep imagery atmospheric and PG.",
+      "voice_engine": "en-GB-RyanNeural",
+      "font_color": "#FFD700",
+      "orientation": "landscape",
+      "target_minutes": 4,
+      "subtitles": false,
+      "story_domains": [
+        "World War I and World War II real events and real people",
+        "religious and scripture history (well-documented accounts)",
+        "modern and current-times true events",
+        "espionage, spies, and the Cold War",
+        "survival, shipwrecks, and disaster true stories",
+        "ancient history and lost civilizations",
+        "true crime and landmark justice cases",
+        "exploration, discovery, and pioneers of science",
+        "sports legends and record-breaking true moments",
+        "business empires: real rise-and-fall stories"
+      ]
+    },
+    "story": {
+      "channel_name": "Untold Reels",
+      "niche": "Real, complete, well-documented true stories told cinematically",
+      "content_style": "Cinematic narrator voice, suspenseful, emotionally gripping, documentary realism",
+      "system_prompt_extension": "You are a master storyteller. Tell ONE real, specific, factual story from the chosen domain with a complete arc and an un-skippable hook. Stay accurate; never fabricate names or dates. Keep imagery atmospheric and PG.",
+      "voice_engine": "en-GB-RyanNeural",
+      "font_color": "#FFD700",
+      "story_domains": [
+        "World War I and World War II real events and real people",
+        "religious and scripture history (well-documented accounts)",
+        "modern and current-times true events",
+        "espionage, spies, and the Cold War",
+        "survival, shipwrecks, and disaster true stories",
+        "ancient history and lost civilizations",
+        "true crime and landmark justice cases",
+        "exploration, discovery, and pioneers of science",
+        "sports legends and record-breaking true moments",
+        "business empires: real rise-and-fall stories"
+      ]
+    },
+    "finance_reels": {
+      "channel_name": "WealthHustle Shorts",
+      "niche": "Personal Finance & Side Hustles",
+      "content_style": "Fast-paced, bold statements, high energy",
+      "system_prompt_extension": "Focus on actionable modern money-making strategies for young adults. Avoid textbook definitions; use street-smart, punchy wording.",
+      "voice_engine": "en-US-AndrewNeural",
+      "font_color": "#FFD700",
+      "pexels_search_overrides": ["luxury cars", "counting cash", "trading charts"]
+    },
+    "space_shorts": {
+      "channel_name": "CosmoChronicles",
+      "niche": "Space Exploration & Deep Universe Facts",
+      "content_style": "Cinematic, mysterious, deeply awe-inspiring, suspenseful pauses",
+      "system_prompt_extension": "Begin with a mind-melting question about the deep universe. Focus scripts on black holes and terrifying physics concepts.",
+      "voice_engine": "en-GB-RyanNeural",
+      "font_color": "#00FFFF",
+      "pexels_search_overrides": ["galaxy nebula", "deep space", "black hole simulation"]
+    },
+    "gaza_humanitarian_crisis": {
+    "niche": "Critical global human rights journalism and structural crisis reporting",
+    "voice_engine": "en-US-EricNeural",
+    "system_prompt_extension": "Adopt a deeply somber, objective, yet devastating journalistic tone. You are delivering a stark, urgent humanitarian report based on UN OCHA and WHO field monitoring data. Focus on the raw human impact: the documented displacement of nearly the entire population, the destruction of basic infrastructure, and severe food and medical supply blockades. Do not use generic textbook summaries. Structure the text to demand analytical attention, using factual metrics to outline the sheer scale of the ongoing crisis."
+    },
+    "war_history": {
+      "channel_name": "Frontline Chronicles",
+      "niche": "Tactical military history and critical combat turning points",
+      "content_style": "Suspenseful, gritty, narrator-driven, cinematic battlefield realism",
+      "system_prompt_extension": "Write an intense, deeply suspenseful, and historically accurate battlefield narrative. Focus on the raw gritty logistics and strategic gamble. Avoid standard textbook summaries.",
+      "voice_engine": "en-US-GuyNeural",
+      "font_color": "#C0392B",
+      "pexels_search_overrides": ["soldiers running trench", "vintage war footage", "tank rolling battlefield"]
+    },
+    "geography_secrets": {
+      "channel_name": "Atlas Anomalies",
+      "niche": "Mind-blowing geographical anomalies and border mysteries",
+      "content_style": "Investigative, mysterious, analytical, slow-burn documentary",
+      "system_prompt_extension": "Adopt an investigative, highly mysterious, and analytical tone. Focus on strange map border disputes, forgotten islands, or hidden anomalies that challenge standard global perceptions.",
+      "voice_engine": "en-GB-RyanNeural",
+      "font_color": "#2ECC71",
+      "pexels_search_overrides": ["aerial map view", "remote island drone", "old world atlas"]
+    }
+  }
+}
