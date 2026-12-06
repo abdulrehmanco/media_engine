@@ -95,6 +95,10 @@ GEMINI_API_KEY=your_gemini_api_key
 GROQ_API_KEY=your_groq_api_key
 PEXELS_API_KEY=your_pexels_api_key
 PIXABAY_API_KEY=your_pixabay_api_key
+
+# Optional: free AI image generation via Cloudflare Workers AI
+CLOUDFLARE_ACCOUNT_ID=your_cloudflare_account_id
+CLOUDFLARE_API_TOKEN=your_cloudflare_api_token
 ```
 
 ### 4. (Optional) Configure YouTube Publishing
@@ -113,8 +117,18 @@ PIXABAY_API_KEY=your_pixabay_api_key
 ### Generate and render locally (no upload)
 
 ```powershell
-# 9:16 vertical Short (default story profile)
+# 9:16 vertical Short (default stock-video story profile)
 python main.py --profile story
+
+# 9:16 AI-generated anime Short (auto-generates images via Cloudflare Workers AI)
+python main.py --profile anime_shorts
+
+# 9:16 AI-generated cartoon Short using your own pre-made images folder
+python main.py --profile cartoon_shorts --images_dir path/to/images
+
+# Generate script + scene image prompts only, then render later with custom images
+python main.py --profile anime_shorts --script_only
+python main.py --profile anime_shorts --script_file output/anime_shorts_script.json --images_dir path/to/images
 
 # 16:9 landscape long-form video (~4 minutes)
 python main.py --profile story_long
@@ -146,11 +160,16 @@ Profiles in [`config.json`](config.json) control the niche, narration tone, voic
 
 - `story` — 9:16 Shorts telling real historical/true stories from `story_domains`
 - `story_long` — 16:9 landscape documentary stories (`target_minutes: 4`, subtitles disabled)
+- `anime_shorts` — 9:16 AI-generated anime stories (`visual_mode: "ai_image"`, Ken Burns motion)
+- `cartoon_shorts` — 9:16 AI-generated 2D cartoon stories (`visual_mode: "ai_image"`, Ken Burns motion)
 - `finance_reels`, `space_shorts`, `war_history`, `geography_secrets`, `gaza_humanitarian_crisis`
 
 Common profile fields:
 - `channel_name`, `niche`, `content_style`, `system_prompt_extension`
 - `voice_engine` — any Microsoft Edge TTS voice (e.g. `en-GB-RyanNeural`, `en-US-AndrewNeural`)
+- `visual_mode` — `"stock_video"` (default), `"ai_image"`, or `"local_images"`
+- `art_style` — style prompt applied to AI image generation (e.g. anime, 2D cartoon)
+- `fact_grounded` — `true` (default, Wikipedia-grounded) or `false` (original stories)
 - `orientation` — `"portrait"` (1080×1920, default) or `"landscape"` (1920×1080)
 - `target_minutes` — target duration for long-form stories (omit for Shorts)
 - `subtitles` — `true` or `false` (defaults to `true` for portrait, `false` for landscape)

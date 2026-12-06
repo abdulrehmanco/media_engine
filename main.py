@@ -53,11 +53,39 @@ def banner(title: str) -> None:
     print(BAR)
 
 
+def _save_script_artifacts(profile_key: str, script_data: dict) -> tuple[Path, Path]:
+    out_dir = Path("output")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    json_path = out_dir / f"{profile_key}_script.json"
+    txt_path = out_dir / f"{profile_key}_prompts.txt"
+
+    json_path.write_text(
+        json.dumps(script_data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    lines = [
+        f"TITLE: {script_data.get('title', '')}",
+        f"DOMAIN: {script_data.get('story_domain', '')}",
+        f"STYLE: {script_data.get('visual_style', '')}",
+    ]
+    if script_data.get("character_guide"):
+        lines.append(f"CHARACTER GUIDE: {script_data['character_guide']}")
+    lines.append("")
+    for i, sc in enumerate(script_data.get("scenes", [])):
+        lines.append(f"--- scene_{i} ---")
+        lines.append(f"Narration: {sc.get('narration', '')}")
+        lines.append(f"Visual   : {sc.get('visual', '')}")
+        lines.append("")
+    txt_path.write_text("\n".join(lines), encoding="utf-8")
+    return json_path, txt_path
+
+
 def print_profile_summary(profile_key: str, profile: dict) -> None:
     banner(f"MEDIA ENGINE :: PROFILE LOADED -> '{profile_key}'")
     print(f"  Channel Name   : {profile.get('channel_name', '-')}")
     print(f"  Target Niche   : {profile.get('niche', '-')}")
     print(f"  Content Style  : {profile.get('content_style', '-')}")
+    print(f"  Visual Mode    : {profile.get('visual_mode', 'stock_video')}")
     print(f"  Voice Engine   : {profile.get('voice_engine', '-')}")
     print(f"  Font Color     : {profile.get('font_color', '-')}")
     overrides = profile.get("pexels_search_overrides", [])
@@ -65,7 +93,7 @@ def print_profile_summary(profile_key: str, profile: dict) -> None:
 
 
 def step_a_generate_script(profile: dict) -> dict:
-    banner("STEP A :: BRAIN - Generating story via Groq")
+    banner("STEP A :: BRAIN - Generating story")
     try:
         engine = ScriptEngine()
         script_data = engine.generate_content(profile)
@@ -78,7 +106,7 @@ def step_a_generate_script(profile: dict) -> dict:
 
     if not title or not voiceover or not scenes:
         sys.exit(
-            "[FAIL @ STEP A] Groq response missing required fields "
+            "[FAIL @ STEP A] LLM response missing required fields "
             "(title/scenes)."
         )
 
@@ -88,6 +116,15 @@ def step_a_generate_script(profile: dict) -> dict:
     except Exception as e:
         print(f"  [warn] could not record story history: {e}")
 
+    try:
+        json_path, txt_path = _save_script_artifacts(
+            profile.get("profile_name", "story"), script_data
+        )
+        print(f"  Saved Script   : {json_path}")
+        print(f"  Saved Prompts  : {txt_path}")
+    except OSError as e:
+        print(f"  [warn] could not save script files: {e}")
+
     print(f"  Domain         : {script_data.get('story_domain', '-')}")
     print(f"  Title          : {title}")
     print(f"  Voiceover len  : {len(voiceover.split())} words across {len(scenes)} scenes")
@@ -96,12 +133,26 @@ def step_a_generate_script(profile: dict) -> dict:
     return script_data
 
 
-def step_b_generate_visuals(script_data: dict, profile: dict) -> list:
-    banner("STEP B :: VISUALS - Generating per-scene stock footage")
+def step_b_generate_visuals(
+    script_data: dict, profile: dict, images_dir: str | None = None
+) -> list:
+    visual_mode = profile.get("visual_mode", "stock_video")
+    resolved_dir = images_dir or profile.get("images_dir")
+    banner(f"STEP B :: VISUALS - Sourcing visuals ({visual_mode})")
     scenes = script_data.get("scenes", [])
     try:
-        engine = VisualEngine(orientation=profile.get("orientation", "portrait"))
-        assets = engine.generate_assets(scenes, script_data.get("visual_style", ""))
+        engine = VisualEngine(
+            orientation=profile.get("orientation", "portrait"),
+            visual_mode=visual_mode,
+            art_style=profile.get("art_style", ""),
+            image_model=profile.get("image_model", ""),
+            images_dir=resolved_dir,
+        )
+        assets = engine.generate_assets(
+            scenes,
+            script_data.get("visual_style", ""),
+            script_data.get("character_guide", ""),
+        )
     except Exception as e:
         sys.exit(f"[FAIL @ STEP B] Visual generation failed: {e}")
 
@@ -208,8 +259,27 @@ def run_full_pipeline(args: argparse.Namespace) -> None:
     print_profile_summary(args.profile, profile)
     print()
 
-    script_data = step_a_generate_script(profile)
-    assets = step_b_generate_visuals(script_data, profile)
+    if args.script_file:
+        sp = Path(args.script_file)
+        if not sp.is_file():
+            sys.exit(f"[ERROR] --script_file not found: {sp}")
+        try:
+            script_data = json.loads(sp.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            sys.exit(f"[ERROR] Invalid JSON in --script_file: {e}")
+        print(f"[main] Loaded existing script from {sp}\n")
+    else:
+        script_data = step_a_generate_script(profile)
+
+    if args.script_only:
+        banner("SCRIPT-ONLY COMPLETE")
+        print(f"  Profile        : {args.profile}")
+        print(f"  Title          : {script_data.get('title')}")
+        print(f"  Scenes         : {len(script_data.get('scenes', []))}")
+        print(BAR)
+        return
+
+    assets = step_b_generate_visuals(script_data, profile, images_dir=args.images_dir)
     output_path = step_c_compile_video(script_data, profile, assets)
 
     publish_response = None
@@ -291,6 +361,24 @@ def main() -> None:
         "--publish",
         action="store_true",
         help="After rendering, upload the result to YouTube as a Short.",
+    )
+    parser.add_argument(
+        "--images_dir",
+        metavar="DIR",
+        help=(
+            "Directory of pre-made images (scene_0.png, ... or sorted files) to use "
+            "for scenes; any missing scenes still auto-generate if AI image keys are set."
+        ),
+    )
+    parser.add_argument(
+        "--script_only",
+        action="store_true",
+        help="Run Step A only: save script JSON + scene image prompts to output/ and exit.",
+    )
+    parser.add_argument(
+        "--script_file",
+        metavar="PATH",
+        help="Skip Step A and render using an existing script JSON produced by --script_only.",
     )
     parser.add_argument(
         "--privacy",

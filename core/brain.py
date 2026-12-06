@@ -18,8 +18,9 @@ class ScriptEngine:
     MAX_ATTEMPTS = 4
 
     # Shorts defaults (used when a profile has no target_minutes).
-    SHORT_WORDS = 160
+    SHORT_WORDS = 170
     SHORT_SCENES = 8
+    SHORT_IMAGE_SCENES = 14
 
     HISTORY_PATH = Path("output/story_history.json")
     HISTORY_REMEMBER = 60
@@ -63,17 +64,32 @@ class ScriptEngine:
     # ------------------------------------------------------------------ scaling
     def _plan(self, profile_config: dict) -> dict:
         target_minutes = profile_config.get("target_minutes")
+        image_mode = self._is_image_mode(profile_config)
         if target_minutes:
             words = int(float(target_minutes) * self.WORDS_PER_MIN)
-            scenes = max(8, min(40, round(words / self.WORDS_PER_SCENE)))
+            per_scene = 18 if image_mode else self.WORDS_PER_SCENE
+            scenes = max(8, min(45, round(words / per_scene)))
         else:
-            words, scenes = self.SHORT_WORDS, self.SHORT_SCENES
+            words = self.SHORT_WORDS
+            scenes = int(
+                profile_config.get("num_scenes")
+                or (self.SHORT_IMAGE_SCENES if image_mode else self.SHORT_SCENES)
+            )
         return {
             "words_target": words,
             "num_scenes": scenes,
             "min_words": int(words * 0.85),
             "max_words": int(words * 1.25),
         }
+
+    @staticmethod
+    def _is_image_mode(profile_config: dict) -> bool:
+        mode = str(profile_config.get("visual_mode", "stock_video")).strip().lower()
+        return mode in ("ai_image", "local_images", "image", "images")
+
+    @staticmethod
+    def _is_fact_grounded(profile_config: dict) -> bool:
+        return bool(profile_config.get("fact_grounded", True))
 
     def _pick_domain(self, profile_config: dict) -> str:
         domains = profile_config.get("story_domains") or []
@@ -92,6 +108,8 @@ class ScriptEngine:
     def _clean_text(cls, s: str) -> str:
         for k, v in cls._PUNCT_MAP.items():
             s = s.replace(k, v)
+        # Semicolons cause flat run-on TTS phrasing; split into natural pauses.
+        s = re.sub(r"\s*;\s*", ". ", s)
         return s.strip()
 
     @staticmethod
@@ -109,132 +127,197 @@ class ScriptEngine:
             return None
 
     # ------------------------------------------------------------------ stage 1
-    def _pick_subject(self, domain: str, avoid: List[str]) -> dict:
+    def _pick_subject(self, domain: str, avoid: List[str], fact_grounded: bool = True) -> dict:
         avoid_block = ""
         if avoid:
             avoid_block = "Avoid these already-covered stories: " + "; ".join(avoid[-25:])
-        system = (
-            "You are a documentary researcher. Choose ONE specific, real, "
-            "well-documented story with genuine drama that would make a gripping "
-            "video. Prefer famous-enough stories that have solid public records."
-        )
-        user = (
-            f"Domain: {domain}\n{avoid_block}\n\n"
-            "Pick ONE specific real story (a real person or a real event). "
-            "Respond as JSON only: "
-            '{"subject": "<short story label>", "wiki_query": "<best Wikipedia '
-            'search phrase to find the facts>"}'
-        )
+        if fact_grounded:
+            system = (
+                "You are a documentary researcher. Choose ONE specific, real, "
+                "well-documented story with genuine drama that would make a gripping "
+                "video. Prefer famous-enough stories that have solid public records."
+            )
+            user = (
+                f"Domain: {domain}\n{avoid_block}\n\n"
+                "Pick ONE specific real story (a real person or a real event). "
+                "Respond as JSON only: "
+                '{"subject": "<short story label>", "wiki_query": "<best Wikipedia '
+                'search phrase to find the facts>"}'
+            )
+        else:
+            system = (
+                "You are a cinematic story showrunner. Invent ONE gripping, original "
+                "high-concept story premise with visual drama, clear stakes, and a "
+                "memorable twist."
+            )
+            user = (
+                f"Genre/Theme: {domain}\n{avoid_block}\n\n"
+                "Create ONE original story concept (a specific character, conflict, and twist). "
+                "Respond as JSON only: "
+                '{"subject": "<short story title/concept>", "wiki_query": ""}'
+            )
         raw = self.llm.complete(system, user, json_mode=True, temperature=0.9)
         data = self._parse_json(raw) or {}
         subject = str(data.get("subject", "")).strip() or domain
-        wiki_query = str(data.get("wiki_query", "")).strip() or subject
+        wiki_query = str(data.get("wiki_query", "")).strip() or (subject if fact_grounded else "")
         return {"subject": subject, "wiki_query": wiki_query}
 
     # ------------------------------------------------------------------ stage 3
     def _story_system_prompt(self, profile_config: dict, domain: str, plan: dict) -> str:
         style = profile_config.get("content_style", "").strip()
         extension = profile_config.get("system_prompt_extension", "").strip()
+        art_style = profile_config.get("art_style", "").strip()
+        image_mode = self._is_image_mode(profile_config)
+        fact_grounded = self._is_fact_grounded(profile_config)
         n = plan["num_scenes"]
+
+        role_line = (
+            "You are a master documentary STORYTELLER and science/history explainer. "
+            if fact_grounded else
+            "You are a master animated STORYTELLER and voiceover writer. "
+        )
+        truth_block = (
+            "=== FACTUAL & KNOWLEDGEABLE ===\n"
+            "Teach or tell ONE real, concrete, fascinating true story, scientific mystery, "
+            "or historical event using the provided facts. Give the viewer real knowledge "
+            "(specific names, numbers, dates, or how something actually works). "
+            "Never invent fake science, fake cities, or fantasy jargon. If a detail is "
+            "missing, stay accurate rather than fabricate.\n\n"
+            if fact_grounded else
+            "=== COHESIVE STORY ===\n"
+            "Write a grounded, clear, easy-to-follow story with simple real-sounding names, "
+            "concrete actions, and a satisfying twist or insight. Avoid made-up sci-fi/fantasy "
+            "jargon words.\n\n"
+        )
+        if image_mode:
+            style_hint = f" Target art style: {art_style}." if art_style else ""
+            visual_block = (
+                "=== PER-SCENE VISUAL (AI IMAGE PROMPTS) ===\n"
+                "For each scene write 'visual': a clear 15-25 word image prompt that "
+                "LITERALLY illustrates the exact concrete subject and action spoken in "
+                f"that scene's 'narration'.{style_hint} Specify one clear focal subject, "
+                "camera framing ('close-up', 'wide shot'), setting, and lighting. "
+                "NEVER include split-screen, collages, text, labels, speech bubbles, "
+                "question marks, watermarks, or graphic corpses/injuries. Keep PG.\n"
+                "Include 'character_guide': a short 8-15 word description ONLY if one "
+                "recurring character appears in most scenes, otherwise empty string \"\".\n\n"
+            )
+            shape_line = (
+                'SHAPE: {"title":"...","description":"...","hashtags":["#facts","#..."],'
+                '"visual_style":"...","character_guide":"...",'
+                '"scenes":[{"narration":"...","visual":"..."},'
+                f'... continue for all {n} scenes ...]}}'
+            )
+        else:
+            visual_block = (
+                "=== PER-SCENE VISUAL ===\n"
+                "For each scene write 'visual': a SHORT 2-5 word stock-footage search "
+                "query (concrete, filmable, PG). Examples: 'vintage war archival "
+                "footage', 'stormy ocean night', 'old newspaper press', 'candle flame "
+                "darkness', 'ancient desert ruins'. NEVER graphic/violent terms (no "
+                "blood, corpse, killing, gore) - stock sites return nothing; use "
+                "symbolic, atmospheric footage.\n\n"
+            )
+            shape_line = (
+                'SHAPE: {"title":"...","description":"...","hashtags":["#history","#..."],'
+                '"visual_style":"...","scenes":[{"narration":"...","visual":"..."},'
+                f'... continue for all {n} scenes ...]}}'
+            )
+
         return (
-            "You are a world-class documentary STORYTELLER and voiceover writer. You "
-            "write narration that makes a scrolling stranger STOP and watch to the "
-            "very last second. Think gripping Netflix/BBC documentary - vivid, tense, "
-            "cinematic - NEVER an encyclopedia entry or a Wikipedia-style summary.\n\n"
+            role_line + "You write spoken scripts that spark instant curiosity and make "
+            "the viewer learn something unforgettable in 60 seconds.\n\n"
             f"NARRATIVE STYLE: {style}\n"
             f"PROFILE DIRECTIVE: {extension}\n"
             f"DOMAIN: {domain}\n\n"
-            "=== TRUTH ===\n"
-            "Tell the TRUE story faithfully using the provided facts - real names, "
-            "places, dates. Never invent facts; if a detail is missing, stay general "
-            "rather than fabricate.\n\n"
+            + truth_block +
             "=== THE HOOK (scene 1) - critical ===\n"
-            "Open with a pattern-interrupt within 2 seconds. Use ONE of:\n"
-            "- Drop mid-action into the most dramatic moment ('The rope snapped at "
-            "three in the morning...').\n"
-            "- A shocking, specific number or fact.\n"
-            "- Stakes / last-words framing ('These were the last words he ever "
-            "spoke...').\n"
-            "NO throat-clearing. Never open with 'This is the story of', 'Let me tell "
-            "you', or 'Imagine'.\n\n"
-            "=== STORYTELLING CRAFT (this is what makes it elite) ===\n"
-            "1. SHOW, DON'T TELL: concrete sensory detail and specific names, "
-            "numbers, and places. BAN vague filler ('was important', 'changed "
-            "history', 'played a key role'). Put the viewer in the room.\n"
-            "2. OPEN LOOPS: end most scenes on a micro-cliffhanger or unanswered "
-            "question that pulls into the next scene. BAN flat 'and then' / 'after "
-            "that' transitions.\n"
-            "3. RISING TENSION: escalate stakes toward a clear turning point, then "
-            "pay it off. Name exactly what a specific person stands to lose.\n"
-            "4. RE-HOOK: partway through, and again near the final third, introduce "
-            "a fresh twist, reversal, or new question to re-grip anyone about to "
-            "leave.\n"
-            "5. RHYTHM: vary sentence length - mix punchy 3-5 word lines for impact "
-            "with longer flowing ones. Never make every sentence the same length.\n"
-            "6. ENDING: land one powerful final line that resonates or reframes the "
-            "whole story. No 'in conclusion', no 'subscribe', no recap.\n\n"
-            "=== BANNED PHRASES (instant AI-tells - never use) ===\n"
+            "Open with a surprising fact, paradox, or dramatic real moment in plain, "
+            "everyday English. Make the listener think 'wait, why did that happen?' "
+            "NO throat-clearing ('In this video', 'Imagine', 'Let me tell you').\n\n"
+            "=== SPOKEN CLARITY & CURIOSITY CRAFT ===\n"
+            "1. PLAIN SPOKEN ENGLISH: Write for the ear, not for a novel. Use short, "
+            "clear sentences (8-16 words each, 2-3 sentences per scene). Every word must "
+            "be instantly understood on first listen.\n"
+            "2. NO QUESTION SPAM: Do NOT end scenes with rhetorical questions like "
+            "'what now?', 'could she survive?', or 'what came next?'. End scenes with "
+            "crisp DECLARATIVE statements (periods). Use at most ONE question in the "
+            "entire script (if any).\n"
+            "3. NO SEMICOLONS OR DASH-STUBS: Never use ';' and never tack '-what now?' "
+            "onto the end of a sentence.\n"
+            "4. CAUSE & EFFECT CURIOSITY: Build momentum through surprising reveals, "
+            "real stakes, and clear explanations ('Here is the strange part.', "
+            "'That tiny flaw broke everything.', 'Scientists later found out why.').\n"
+            "5. CONCRETE DETAILS: Use real numbers, clear analogies, and everyday words. "
+            "BAN purple prose and fake sci-fi buzzwords.\n"
+            "6. ENDING: Land one crisp, memorable takeaway or twist in plain language. "
+            "No 'in conclusion', no 'subscribe', no recap.\n\n"
+            "=== BANNED PHRASES ===\n"
             "'little did they know', 'testament to', 'in the annals of history', "
             "'delve', 'in conclusion', 'the rest is history', 'stood the test of "
-            "time', 'unsung hero', 'left an indelible mark', 'from humble "
-            "beginnings', and empty rhetorical-question padding.\n\n"
+            "time', 'unsung hero', 'left an indelible mark', 'from humble beginnings'.\n\n"
             "=== LENGTH ===\n"
-            f"Write EXACTLY {n} scenes. Each scene 'narration' is ~25-35 words (1-3 "
-            "sentences, varied rhythm - never a bare fragment). TOTAL narration about "
-            f"{plan['words_target']} words, NEVER below {plan['min_words']}. A thin, "
-            "short script is an automatic FAILURE.\n\n"
-            "=== PER-SCENE VISUAL ===\n"
-            "For each scene write 'visual': a SHORT 2-5 word stock-footage search "
-            "query (concrete, filmable, PG). Examples: 'vintage war archival "
-            "footage', 'stormy ocean night', 'old newspaper press', 'candle flame "
-            "darkness', 'ancient desert ruins'. NEVER graphic/violent terms (no "
-            "blood, corpse, killing, gore) - stock sites return nothing; use "
-            "symbolic, atmospheric footage.\n\n"
+            f"Write EXACTLY {n} scenes. Each scene 'narration' is ~{max(10, round(plan['words_target']/n) - 3)}-{round(plan['words_target']/n) + 4} words "
+            "(1-2 short, clear spoken sentences). TOTAL narration about "
+            f"{plan['words_target']} words, NEVER below {plan['min_words']}.\n\n"
+            + visual_block +
             "=== METADATA ===\n"
             "- 'title': punchy, curiosity-driven, 55-90 chars, no quotes, no "
             "clickbait lies.\n"
-            "- 'description': 2-3 gripping sentences.\n"
+            "- 'description': 2-3 clear, informative sentences.\n"
             "- 'hashtags': 6-10 specific topical lowercase hashtags (array, each "
             "starts '#'). Do NOT include #shorts - platform tags are added later.\n"
-            "- 'visual_style': short era/mood look phrase (e.g. 'gritty desaturated "
-            "archival').\n\n"
+            "- 'visual_style': short look phrase (e.g. 'clean 2D educational animation').\n\n"
             "=== STRICT JSON ===\n"
             "Respond with ONE JSON object, no backticks, no prose. First char '{', "
             "last char '}'. Single-line strings, escape inner quotes as \\\".\n"
-            'SHAPE: {"title":"...","description":"...","hashtags":["#history","#..."],'
-            '"visual_style":"...","scenes":[{"narration":"...","visual":"..."},'
-            f'... continue for all {n} scenes ...]}}'
+            + shape_line
         )
 
-    def _story_user_prompt(self, subject: str, grounding: Optional[dict], plan: dict, correction: str = "") -> str:
+    def _story_user_prompt(
+        self,
+        subject: str,
+        grounding: Optional[dict],
+        plan: dict,
+        correction: str = "",
+        image_mode: bool = False,
+        fact_grounded: bool = True,
+    ) -> str:
         facts = ""
         if grounding and grounding.get("extract"):
             facts = (
                 f"FACTUAL SOURCE (Wikipedia: {grounding.get('title')}):\n"
                 f"{grounding['extract']}\n\n"
             )
+        visual_req = (
+            "a clear 15-25 word AI image prompt per scene (plus character_guide)"
+            if image_mode else
+            "a short 2-5 word stock query per scene"
+        )
+        truth_req = "accurate facts only, " if fact_grounded else ""
+        per_scene = max(10, round(plan["words_target"] / plan["num_scenes"]))
         return (
-            f"Write the story of: {subject}.\n\n{facts}"
-            f"Produce EXACTLY {plan['num_scenes']} scenes (each ~25-35 words, varied "
-            f"rhythm), TOTAL about {plan['words_target']} words (never below "
-            f"{plan['min_words']}). Explosive in-media-res hook, real facts only, an "
-            f"open loop ending most scenes, no cliches or AI-tells, a short 2-5 word "
-            f"stock query per scene, plus title/description/hashtags/visual_style. "
+            f"Topic: {subject}.\n\n{facts}"
+            f"Produce EXACTLY {plan['num_scenes']} scenes (1-2 short spoken sentences per "
+            f"scene, ~{per_scene - 2}-{per_scene + 3} words each), TOTAL about "
+            f"{plan['words_target']} words (never below {plan['min_words']}). Plain, "
+            f"interesting, curiosity-building English with {truth_req}ZERO semicolons, "
+            f"ZERO tacked-on '-what now?' questions, and declarative endings (period '.'). "
+            f"Include {visual_req}, plus title/description/hashtags/visual_style. "
             f"JSON object only.{(' ' + correction) if correction else ''}"
         )
 
     # ------------------------------------------------------------------ stage 4
     def _polish(self, draft: dict, subject: str, plan: dict) -> Optional[dict]:
         system = (
-            "You are a ruthless documentary story editor. Rewrite the narration to be "
-            "more gripping WITHOUT changing any facts: sharpen the cold-open hook into "
-            "a pattern-interrupt, add concrete sensory detail and specific "
-            "names/numbers, end scenes on open loops, vary sentence rhythm (mix short "
-            "punchy lines with longer ones), and DELETE every cliche and AI-tell "
-            "('little did they know', 'testament to', 'in conclusion', 'the rest is "
-            "history', 'left an indelible mark', etc.). Keep the SAME number of scenes "
-            "and the SAME JSON shape. Keep total length about the same as the original "
-            f"(target ~{plan['words_target']} words) - do NOT balloon or shorten it."
+            "You are a voiceover script editor for YouTube Shorts (like Kurzgesagt or "
+            "Veritasium). Make the narration crystal-clear, conversational, and deeply "
+            "interesting WITHOUT changing any facts or scene count: break long sentences "
+            "into short 8-15 word spoken sentences, remove ALL semicolons and ALL "
+            "tacked-on rhetorical questions ('what now?', 'could she survive?', etc.), "
+            "replace vague or purple prose with clear concrete wording, and keep a sharp "
+            "opening hook and memorable final line. Keep the SAME JSON shape and roughly "
+            f"the SAME length (~{plan['words_target']} words)."
         )
         user = (
             f"Story subject: {subject}. Rewrite the narration of this draft to be "
@@ -297,6 +380,7 @@ class ScriptEngine:
             "description": self._clean_text(str(data.get("description", ""))),
             "hashtags": hashtags,
             "visual_style": str(data.get("visual_style", "")).strip(),
+            "character_guide": self._clean_text(str(data.get("character_guide", ""))),
             "scenes": scenes,
             "voiceover_text": voiceover_text,
             "pexels_keywords": [s["visual"] for s in scenes],
@@ -307,16 +391,22 @@ class ScriptEngine:
         plan = self._plan(profile_config)
         domain = self._pick_domain(profile_config)
         avoid = self._load_recent_titles()
+        image_mode = self._is_image_mode(profile_config)
+        fact_grounded = self._is_fact_grounded(profile_config)
         print(f"[brain] Domain: {domain} | target {plan['words_target']}w / "
-              f"{plan['num_scenes']} scenes")
+              f"{plan['num_scenes']} scenes | mode={'image' if image_mode else 'stock'}")
 
-        # Stage 1: choose a specific real subject.
-        picked = self._pick_subject(domain, avoid)
+        # Stage 1: choose a specific subject (real or original).
+        picked = self._pick_subject(domain, avoid, fact_grounded=fact_grounded)
         subject = picked["subject"]
         print(f"[brain] Subject: {subject}")
 
-        # Stage 2: ground it in Wikipedia facts.
-        grounding = self.researcher.research(picked["wiki_query"])
+        # Stage 2: ground it in Wikipedia facts (if fact_grounded).
+        grounding = (
+            self.researcher.research(picked["wiki_query"])
+            if fact_grounded and picked.get("wiki_query")
+            else None
+        )
 
         # Stage 3: draft with length enforcement.
         system = self._story_system_prompt(profile_config, domain, plan)
@@ -324,7 +414,10 @@ class ScriptEngine:
         best_words = -1
         correction = ""
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
-            user = self._story_user_prompt(subject, grounding, plan, correction)
+            user = self._story_user_prompt(
+                subject, grounding, plan, correction,
+                image_mode=image_mode, fact_grounded=fact_grounded,
+            )
             try:
                 raw = self.llm.complete(system, user, json_mode=True, temperature=0.85)
             except Exception as e:
@@ -341,8 +434,24 @@ class ScriptEngine:
                 continue
 
             words = len(result["voiceover_text"].split())
-            if words > best_words:
+            q_count = sum(
+                1 for sc in result["scenes"] if sc["narration"].rstrip().endswith("?")
+            )
+            if words > best_words and q_count <= 2:
                 best_words, best = words, result
+            elif best is None:
+                best_words, best = words, result
+
+            if q_count > 2:
+                print(f"[brain] Draft attempt {attempt}: {q_count} scenes end with '?'; "
+                      "regenerating with declarative sentences.")
+                correction = (
+                    "Your previous draft ended too many scenes with questions. "
+                    "Rewrite using clear declarative statements ending in periods ('.'), "
+                    "with at most ONE question in the whole script."
+                )
+                continue
+
             if words >= plan["min_words"]:
                 print(f"[brain] Draft accepted: {words} words, {len(result['scenes'])} scenes.")
                 best = result

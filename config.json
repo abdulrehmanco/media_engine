@@ -1,5 +1,41 @@
 {
   "profiles": {
+    "anime_shorts": {
+      "channel_name": "KuroFrame Anime",
+      "niche": "Real gripping true stories, historical legends, and mysteries told in anime style",
+      "content_style": "Crisp, suspenseful narrator, plain spoken English, grounded true details",
+      "system_prompt_extension": "Tell ONE real, gripping true story or historical mystery with concrete facts, clear cause-and-effect, and zero made-up jargon.",
+      "voice_engine": "en-US-AndrewNeural",
+      "font_color": "#FFD700",
+      "visual_mode": "ai_image",
+      "fact_grounded": true,
+      "art_style": "cinematic anime film still, crisp cel shading, dramatic lighting, rich atmospheric colors, detailed anime background art",
+      "story_domains": [
+        "real samurai, shinobi, and ancient warrior history",
+        "real espionage, double agents, and Cold War mysteries",
+        "real survival stories and impossible escapes",
+        "mysterious ancient civilizations and lost cities",
+        "real scientific pioneers and dangerous breakthroughs"
+      ]
+    },
+    "cartoon_shorts": {
+      "channel_name": "InkSpire Cartoons",
+      "niche": "Fascinating real science mysteries, weird history, psychology paradoxes, and how things work",
+      "content_style": "Clear, curious, conversational explainer (Kurzgesagt / TED-Ed style) with surprising real facts",
+      "system_prompt_extension": "Explain ONE real, mind-bending scientific phenomenon, psychology paradox, or strange historical event in simple everyday English so the viewer genuinely learns something surprising.",
+      "voice_engine": "en-US-GuyNeural",
+      "font_color": "#FFD700",
+      "visual_mode": "ai_image",
+      "fact_grounded": true,
+      "art_style": "stylized 2D animated explainer illustration, clean bold outlines, expressive characters, vibrant colors, Kurzgesagt and TED-Ed inspired",
+      "story_domains": [
+        "strange human brain quirks and psychological paradoxes",
+        "bizarre real physics, space, and time facts",
+        "weird biology and nature survival tricks",
+        "forgotten real inventions and accidental discoveries",
+        "unexplained real historical mysteries"
+      ]
+    },
     "story_long": {
       "channel_name": "Untold Chronicles",
       "niche": "Real, complete, well-documented true stories told cinematically",

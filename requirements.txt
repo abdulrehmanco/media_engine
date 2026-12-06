@@ -13,7 +13,7 @@ Cython==3.2.5
 decorator==5.3.1
 distro==1.9.0
 dtw-python==1.7.4
-edge-tts==7.2.8
+edge-tts==7.4.2
 filelock==3.29.0
 frozenlist==1.8.0
 fsspec==2026.4.0

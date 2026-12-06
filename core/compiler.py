@@ -1,4 +1,5 @@
 import asyncio
+import os
 import re
 import shutil
 import subprocess
@@ -35,8 +36,8 @@ class VideoCompiler:
     MUSIC_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
     MUSIC_VOLUME = "0.12"
 
-    SUB_FONT_NAME = "DejaVu Sans"
-    SUB_COLOUR = "&H0000FFFF"       # ASS BGR: yellow
+    SUB_FONT_NAME = "Arial" if os.name == "nt" else "DejaVu Sans"
+    SUB_COLOUR = "&H0000D7FF"       # ASS BGR: warm gold (#FFD700)
     SUB_OUTLINE = "&H00000000"      # black
 
     def __init__(self, output_dir: str = "output", work_dir: str = "output/_work") -> None:
@@ -149,15 +150,37 @@ class VideoCompiler:
             f"fps={self.FPS},format=yuv420p"
         )
 
-    def _encode_scene(self, asset: dict, duration: float, out: Path) -> None:
-        vf = self._scale_crop_vf()
-        base = ["-t", f"{duration:.3f}", "-an", "-vf", vf,
-                "-c:v", self.CODEC, "-crf", self.CRF,
-                "-preset", self.SCENE_PRESET, "-pix_fmt", "yuv420p"]
+    def _image_ken_burns_vf(self, duration: float, scene_index: int) -> str:
+        # 2.5x supersampling keeps zoompan sub-pixel smooth; centered-only zoom
+        # prevents the sideways camera shake caused by horizontal panning.
+        sw = int(self.target_w * 2.5)
+        sh = int(self.target_h * 2.5)
+        frames = max(1, int(round(duration * self.FPS)))
+        den = max(frames - 1, 1)
+        if scene_index % 2 == 0:
+            zp = f"z='1+0.07*(on/{den})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+        else:
+            zp = f"z='1.07-0.07*(on/{den})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+        return (
+            f"scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={sw}:{sh},setsar=1,"
+            f"zoompan={zp}:d={frames}:fps={self.FPS}:s={self.target_w}x{self.target_h},"
+            "format=yuv420p"
+        )
+
+    def _encode_scene(self, asset: dict, duration: float, out: Path, scene_index: int = 0) -> None:
         if asset.get("type") == "video":
+            vf = self._scale_crop_vf()
+            base = ["-t", f"{duration:.3f}", "-an", "-vf", vf,
+                    "-c:v", self.CODEC, "-crf", self.CRF,
+                    "-preset", self.SCENE_PRESET, "-pix_fmt", "yuv420p"]
             self._run(["-stream_loop", "-1", "-i", str(asset["path"]), *base, str(out)])
-        else:  # image
-            self._run(["-loop", "1", "-i", str(asset["path"]), *base, str(out)])
+        else:  # image (Ken Burns motion)
+            vf = self._image_ken_burns_vf(duration, scene_index)
+            base = ["-t", f"{duration:.3f}", "-an", "-vf", vf,
+                    "-c:v", self.CODEC, "-crf", self.CRF,
+                    "-preset", self.SCENE_PRESET, "-pix_fmt", "yuv420p"]
+            self._run(["-i", str(asset["path"]), *base, str(out)])
 
     def _concat(self, files: List[Path], out: Path, cwd: Path) -> None:
         listing = "".join(f"file '{Path(f).name}'\n" for f in files)
@@ -168,8 +191,8 @@ class VideoCompiler:
 
     # ------------------------------------------------------------------ subtitles
     @staticmethod
-    def _group_words(words: List[dict], max_chars: int = 42, max_words: int = 6,
-                     max_gap: float = 0.8) -> List[dict]:
+    def _group_words(words: List[dict], max_chars: int = 18, max_words: int = 3,
+                     max_gap: float = 0.5) -> List[dict]:
         cues: List[dict] = []
         cur: List[dict] = []
         for w in words:
@@ -189,6 +212,14 @@ class VideoCompiler:
                          "start": cur[0]["start"], "end": cur[-1]["end"]})
         return cues
 
+    @classmethod
+    def _hex_to_ass_colour(cls, hex_color: Optional[str]) -> str:
+        s = (hex_color or "").strip().lstrip("#")
+        if len(s) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in s):
+            rr, gg, bb = s[0:2], s[2:4], s[4:6]
+            return f"&H00{bb.upper()}{gg.upper()}{rr.upper()}"
+        return cls.SUB_COLOUR
+
     @staticmethod
     def _ass_time(t: float) -> str:
         h = int(t // 3600)
@@ -196,30 +227,35 @@ class VideoCompiler:
         s = t % 60
         return f"{h}:{m:02d}:{s:05.2f}"
 
-    def _write_ass(self, cues: List[dict], path: Path) -> None:
-        fontsize = max(28, int(self.target_h * 0.045))
-        marginv = int(self.target_h * 0.10)
+    def _write_ass(self, cues: List[dict], path: Path, primary_colour: Optional[str] = None) -> None:
+        fontsize = max(28, int(self.target_h * 0.035))
+        marginv = int(self.target_h * 0.14)
+        colour = primary_colour or self.SUB_COLOUR
         header = (
             "[Script Info]\n"
             "ScriptType: v4.00+\n"
+            "WrapStyle: 2\n"
             f"PlayResX: {self.target_w}\nPlayResY: {self.target_h}\n\n"
             "[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, "
             "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, "
             "Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
             "MarginR, MarginV, Encoding\n"
-            f"Style: Default,{self.SUB_FONT_NAME},{fontsize},{self.SUB_COLOUR},"
-            f"{self.SUB_OUTLINE},&H00000000,-1,0,0,0,100,100,0,0,1,3,1,2,60,60,"
+            f"Style: Default,{self.SUB_FONT_NAME},{fontsize},{colour},"
+            f"{self.SUB_OUTLINE},&H00000000,-1,0,0,0,100,100,0,0,1,4,0,2,60,60,"
             f"{marginv},1\n\n"
             "[Events]\n"
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
             "Effect, Text\n"
         )
-        lines = [
-            f"Dialogue: 0,{self._ass_time(c['start'])},{self._ass_time(c['end'])},"
-            f"Default,,0,0,0,,{c['text'].upper()}"
-            for c in cues if c["end"] > c["start"] and c["text"].strip()
-        ]
+        lines = []
+        for c in cues:
+            txt = c["text"].strip().replace("{", "(").replace("}", ")")
+            if c["end"] > c["start"] and txt:
+                lines.append(
+                    f"Dialogue: 0,{self._ass_time(c['start'])},{self._ass_time(c['end'])},"
+                    f"Default,,0,0,0,,{txt.upper()}"
+                )
         path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
 
     # ------------------------------------------------------------------ audio
@@ -283,7 +319,7 @@ class VideoCompiler:
                 cursor += dur
 
                 v = work / f"{name}_v{i}.mp4"
-                self._encode_scene(asset, dur, v)
+                self._encode_scene(asset, dur, v, scene_index=i)
                 scene_video.append(v)
                 print(f"[compiler] scene {i}: {asset.get('type')} -> {dur:.2f}s")
 
@@ -297,7 +333,8 @@ class VideoCompiler:
             if subs_on:
                 cues = self._group_words(self._segments_to_words(all_segments))
                 ass = work / "subs.ass"
-                self._write_ass(cues, ass)
+                sub_colour = self._hex_to_ass_colour(profile_config.get("font_color"))
+                self._write_ass(cues, ass, primary_colour=sub_colour)
                 print(f"[compiler] Burning {len(cues)} subtitle cues.")
                 self._run([
                     "-i", str(visual.resolve()), "-i", str(audio.resolve()),

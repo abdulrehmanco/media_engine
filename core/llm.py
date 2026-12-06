@@ -12,7 +12,12 @@ class LLMClient:
     """
 
     GEMINI_MODEL = "gemini-flash-latest"
-    GROQ_MODEL = "llama-3.3-70b-versatile"
+    GROQ_MODEL = "openai/gpt-oss-120b"
+    GROQ_FALLBACK_MODELS = (
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "qwen/qwen3.8-27b",
+    )
     GROQ_MAX_TOKENS = 8192
 
     def __init__(self) -> None:
@@ -60,30 +65,41 @@ class LLMClient:
         from groq import BadRequestError
 
         client = self._groq_client()
-        kwargs = dict(
-            model=self.GROQ_MODEL,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            temperature=temperature,
-            max_completion_tokens=self.GROQ_MAX_TOKENS,
-        )
-        if json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
-        try:
-            completion = client.chat.completions.create(**kwargs)
-            return completion.choices[0].message.content or ""
-        except BadRequestError as e:
-            # Recover Groq's pre-validator failed_generation payload when possible.
-            payload = getattr(e, "body", None)
-            if isinstance(payload, dict):
-                err = payload.get("error", {})
-                if isinstance(err, dict) and err.get("code") == "json_validate_failed":
-                    gen = err.get("failed_generation")
-                    if isinstance(gen, str) and gen.strip():
-                        return gen
-            raise
+        env_model = os.environ.get("GROQ_MODEL", "").strip()
+        models = [env_model] if env_model else []
+        for m in self.GROQ_FALLBACK_MODELS:
+            if m not in models:
+                models.append(m)
+
+        last_err: Optional[Exception] = None
+        for model in models:
+            kwargs = dict(
+                model=model,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                temperature=temperature,
+                max_completion_tokens=self.GROQ_MAX_TOKENS,
+            )
+            if json_mode:
+                kwargs["response_format"] = {"type": "json_object"}
+            try:
+                completion = client.chat.completions.create(**kwargs)
+                return completion.choices[0].message.content or ""
+            except BadRequestError as e:
+                # Recover Groq's pre-validator failed_generation payload when possible.
+                payload = getattr(e, "body", None)
+                if isinstance(payload, dict):
+                    err = payload.get("error", {})
+                    if isinstance(err, dict) and err.get("code") == "json_validate_failed":
+                        gen = err.get("failed_generation")
+                        if isinstance(gen, str) and gen.strip():
+                            return gen
+                last_err = e
+            except Exception as e:
+                last_err = e
+        raise last_err if last_err else RuntimeError("Groq completion failed.")
 
     # ------------------------------------------------------------------ public
     def complete(
